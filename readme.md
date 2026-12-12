@@ -94,7 +94,7 @@ for true
     gpu.cmd_draw_indexed(cmd_buf, verts_data, {}, indices_local)
     gpu.cmd_end_render_pass(cmd_buf)
     gpu.cmd_add_signal_semaphore(cmd_buf, frame_sem, next_frame)
-    gpu.queue_submit(.Main, { cmd_buf }, frame_sem, next_frame)
+    gpu.queue_submit(.Main, { cmd_buf })
 
     gpu.swapchain_present(.Main, frame_sem, next_frame)
     next_frame += 1
