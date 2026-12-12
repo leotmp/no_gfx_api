@@ -29,7 +29,7 @@ Backend_Data :: struct
     upload_arena: gpu.Arena,
 
     // Font
-    fonts_texture: gpu.Owned_Texture,
+    fonts_texture: gpu.Texture,  // Owned
     fonts_texture_id: u32,
     sampler_linear_id: u32,
     sampler_nearest_id: u32,
@@ -294,7 +294,7 @@ create_fonts_texture :: proc(desc_pool: ^gpu.Descriptor_Pool)
 destroy_fonts_texture :: proc()
 {
     bd := get_backend_data()
-    gpu.texture_free_and_destroy(&bd.fonts_texture)
+    gpu.texture_free_and_destroy(bd.fonts_texture)
 }
 
 setup_render_state :: proc(draw_data: ^im.Draw_Data, render_state: ^Render_State, cmd_buf: gpu.Command_Buffer, fd: ^Frame_Data, fb_width: int, fb_height: int)

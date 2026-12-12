@@ -68,7 +68,7 @@ main :: proc()
         usage = { .Storage, .Sampled },
     }
     output_texture := gpu.texture_alloc_and_create(output_desc)
-    defer gpu.texture_free_and_destroy(&output_texture)
+    defer gpu.texture_free_and_destroy(output_texture)
 
     // Create texture descriptor for sampled access (fragment shader)
     texture_id := gpu.descriptor_pool_alloc_texture(&desc_pool, gpu.texture_view_descriptor(output_texture, {}))
@@ -155,7 +155,7 @@ main :: proc()
 
             output_desc.dimensions.x = u32(window_size_x)
             output_desc.dimensions.y = u32(window_size_y)
-            gpu.texture_free_and_destroy(&output_texture)
+            gpu.texture_free_and_destroy(output_texture)
             output_texture = gpu.texture_alloc_and_create(output_desc)
 
             // Update descriptor for new texture

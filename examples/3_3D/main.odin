@@ -56,7 +56,7 @@ main :: proc()
         usage = { .Depth_Stencil_Attachment },
     }
     depth_texture := gpu.texture_alloc_and_create(depth_info)
-    defer gpu.texture_free_and_destroy(&depth_texture)
+    defer gpu.texture_free_and_destroy(depth_texture)
 
     vert_shader := gpu.shader_create(#load("shaders/shader.vert.spv", []u32), .Vertex)
     frag_shader := gpu.shader_create(#load("shaders/shader.frag.spv", []u32), .Fragment)
@@ -118,7 +118,7 @@ main :: proc()
             gpu.swapchain_resize({ u32(window_size_x), u32(window_size_y) })
             depth_info.dimensions.x = u32(window_size_x)
             depth_info.dimensions.y = u32(window_size_y)
-            gpu.texture_free_and_destroy(&depth_texture)
+            gpu.texture_free_and_destroy(depth_texture)
             depth_texture = gpu.texture_alloc_and_create(depth_info)
         }
 

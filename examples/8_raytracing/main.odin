@@ -92,7 +92,7 @@ main :: proc()
         usage = { .Storage, .Sampled },
     }
     output_texture := gpu.texture_alloc_and_create(output_desc)
-    defer gpu.texture_free_and_destroy(&output_texture)
+    defer gpu.texture_free_and_destroy(output_texture)
 
     Compute_Data :: struct {
         output_texture_id: u32,
@@ -188,7 +188,7 @@ main :: proc()
 
             output_desc.dimensions.x = u32(window_size_x)
             output_desc.dimensions.y = u32(window_size_y)
-            gpu.texture_free_and_destroy(&output_texture)
+            gpu.texture_free_and_destroy(output_texture)
             output_texture = gpu.texture_alloc_and_create(output_desc)
 
             // Update descriptor for new texture
@@ -287,7 +287,7 @@ Mesh_GPU :: struct
     indices: gpu.slice_t(u32),
     idx_count: u32,
     vert_count: u32,
-    bvh: gpu.Owned_BVH,
+    bvh: gpu.BVH,  // Owned
 }
 
 Mesh_Shader :: struct
@@ -328,14 +328,14 @@ upload_mesh :: proc(upload_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer, mesh:
 
 mesh_destroy :: proc(mesh: ^Mesh_GPU)
 {
-    gpu.bvh_free_and_destroy(&mesh.bvh)
+    gpu.bvh_free_and_destroy(mesh.bvh)
     gpu.mem_free(mesh.pos)
     gpu.mem_free(mesh.normals)
     gpu.mem_free(mesh.indices)
     mesh^ = {}
 }
 
-build_blas :: proc(bvh_scratch_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer, positions: gpu.slice_t([4]f32), indices: gpu.slice_t(u32), idx_count: u32, vert_count: u32) -> gpu.Owned_BVH
+build_blas :: proc(bvh_scratch_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer, positions: gpu.slice_t([4]f32), indices: gpu.slice_t(u32), idx_count: u32, vert_count: u32) -> gpu.BVH
 {
     assert(idx_count % 3 == 0)
 
@@ -355,7 +355,7 @@ build_blas :: proc(bvh_scratch_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer, p
     return bvh
 }
 
-build_tlas :: proc(bvh_scratch_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer, instances: gpu.gpuptr, instance_count: u32) -> gpu.Owned_BVH
+build_tlas :: proc(bvh_scratch_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer, instances: gpu.gpuptr, instance_count: u32) -> gpu.BVH
 {
     info := gpu.TLAS_Info {
         hint = .Prefer_Fast_Trace,
@@ -387,7 +387,7 @@ upload_bvh_instances :: proc(upload_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buff
 
 Scene_GPU :: struct
 {
-    bvh: gpu.Owned_BVH,
+    bvh: gpu.BVH,  // Owned
     meshes: [dynamic]Mesh_GPU,
     instances_bvh: gpu.slice_t(gpu.BVH_Instance),
 
@@ -452,7 +452,7 @@ upload_scene :: proc(scene: shared.Scene, upload_arena: ^gpu.Arena, bvh_scratch_
 
 scene_destroy :: proc(scene: ^Scene_GPU)
 {
-    gpu.bvh_free_and_destroy(&scene.bvh)
+    gpu.bvh_free_and_destroy(scene.bvh)
     gpu.mem_free(scene.instances)
     gpu.mem_free(scene.meshes_shader)
     gpu.mem_free(scene.instances_bvh)

@@ -95,8 +95,8 @@ main :: proc()
     peach_tex := load_texture(Peach_Texture, &upload_arena, upload_cmd_buf)
     bowser_tex := load_texture(Bowser_Texture, &upload_arena, upload_cmd_buf)
     defer {
-        gpu.texture_free_and_destroy(&peach_tex)
-        gpu.texture_free_and_destroy(&bowser_tex)
+        gpu.texture_free_and_destroy(peach_tex)
+        gpu.texture_free_and_destroy(bowser_tex)
     }
     gpu.cmd_mem_copy(upload_cmd_buf, verts_local, verts)
     gpu.cmd_mem_copy(upload_cmd_buf, indices_local, indices)
@@ -208,7 +208,7 @@ handle_window_events :: proc(window: ^sdl.Window) -> (proceed: bool)
     return
 }
 
-load_texture :: proc(bytes: []byte, upload_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer) -> gpu.Owned_Texture
+load_texture :: proc(bytes: []byte, upload_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer) -> gpu.Texture
 {
     options := image.Options {
         .alpha_add_if_missing,

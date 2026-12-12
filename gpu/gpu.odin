@@ -11,10 +11,10 @@ import vk "vendor:vulkan"
 Handle :: rawptr
 Big_Handle :: [2]u64
 Texture_Handle :: distinct Handle
+BVH_Handle :: distinct Handle
 Command_Buffer :: distinct Handle
 Semaphore :: distinct Handle
 Shader :: distinct Handle
-BVH :: struct { _: Handle }
 Descriptor_Heap :: struct { _: Handle }
 Texture_Descriptor :: distinct Big_Handle
 Sampler_Descriptor :: distinct Handle
@@ -196,7 +196,9 @@ Texture :: struct #all_or_none
     mip_count: u32,
     layer_count: u32,
     sample_count: u32,
-    handle: Texture_Handle
+
+    handle: Texture_Handle,
+    storage: gpuptr,  // Not owned, must be freed separately.
 }
 
 Raster_State :: struct
@@ -241,6 +243,12 @@ Dispatch_Indirect_Command :: struct
     num_groups_x: u32,
     num_groups_y: u32,
     num_groups_z: u32,
+}
+
+BVH :: struct
+{
+    handle: BVH_Handle,
+    storage: gpuptr,  // Not owned, must be freed separately.
 }
 
 BVH_Instance :: struct
@@ -336,7 +344,7 @@ mem_free_raw: proc(addr: gpuptr, loc := #caller_location) : _mem_free_raw
 // Textures
 texture_size_and_align: proc(desc: Texture_Info, loc := #caller_location) -> (size: u64, align: u64) : _texture_size_and_align
 texture_create: proc(desc: Texture_Info, storage: gpuptr, queue: Queue = nil, signal_sem: Semaphore = {}, signal_value: u64 = 0, name := "", loc := #caller_location) -> Texture : _texture_create
-texture_destroy: proc(texture: Texture, loc := #caller_location) : _texture_destroy
+texture_destroy: proc(texture: Texture_Handle, loc := #caller_location) : _texture_destroy  // Does not free underlying storage.
 
 // Descriptors
 descriptor_heap_create: proc(texture_count: u32 = 65536, texture_rw_count: u32 = 65536, sampler_count: u32 = 32, bvh_count: u32 = 16, name := "", loc := #caller_location) -> Descriptor_Heap : _desc_heap_create
@@ -378,7 +386,7 @@ bvh_create :: proc { blas_create, tlas_create }
 bvh_build_scratch_buffer_size_and_align :: proc { blas_build_scratch_buffer_size_and_align, tlas_build_scratch_buffer_size_and_align }
 bvh_update_scratch_buffer_size_and_align :: proc { blas_update_scratch_buffer_size_and_align, tlas_update_scratch_buffer_size_and_align }
 bvh_root_ptr: proc(bvh: BVH, loc := #caller_location) -> rawptr : _bvh_root_ptr
-bvh_destroy: proc(bvh: BVH, loc := #caller_location) : _bvh_destroy
+bvh_destroy: proc(bvh: BVH_Handle, loc := #caller_location) : _bvh_destroy  // Does not free underlying storage.
 
 // Command buffer
 commands_begin: proc(queue: Queue, loc := #caller_location) -> Command_Buffer : _commands_begin
