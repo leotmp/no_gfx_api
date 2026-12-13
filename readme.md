@@ -93,7 +93,8 @@ for true
     // Just pass pointers to your data!
     gpu.cmd_draw_indexed(cmd_buf, verts_data, {}, indices_local)
     gpu.cmd_end_render_pass(cmd_buf)
-    gpu.queue_submit(.Main, { cmd_buf }, frame_sem, next_frame)
+    gpu.cmd_add_signal_semaphore(cmd_buf, frame_sem, next_frame)
+    gpu.queue_submit(.Main, { cmd_buf })
 
     gpu.swapchain_present(.Main, frame_sem, next_frame)
     next_frame += 1
@@ -207,7 +208,7 @@ frag :: #fragment (input: Vert_Output) -> vec4 @io(0)
 
 Importing **no_gfx** into your own project mostly just involves copying the `gpu/` directory, but to build this project you will need:
 
-- [Odin >= dev-2026-11a](https://odin-lang.org/)
+- [Odin >= dev-2026-12](https://odin-lang.org/)
 - [Vulkan SDK](https://vulkan.lunarg.com/) (not required, but recommended for low-level Vulkan validation)
 
 Binaries for dependencies are included.

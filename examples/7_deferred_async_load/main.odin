@@ -62,12 +62,12 @@ selected_texture_type: GBuffer_Texture_Type = .Albedo
 // Textures can be loaded/unloaded on different threads, so we need to synchronize access to loaded_textures, image_to_texture and image_uploaded
 mutex: sync.Mutex
 // Every texture from loaded_textures array needs to be freed when we are done
-loaded_textures: [dynamic]gpu.Owned_Texture
+loaded_textures: [dynamic]gpu.Texture  // Owned
 // Enables asynchronous cancellation of texture loading
 cancel_loading_textures: bool
 // Cache for image_index -> texture mapping, reused across texture loading chunks
 image_to_texture: map[int]struct {
-	texture:     gpu.Owned_Texture,
+	texture:     gpu.Texture,  // Owned
 	texture_idx: u32,
 }
 image_uploaded: map[int]^sync.One_Shot_Event
@@ -147,7 +147,7 @@ main :: proc() {
 	defer gpu.descriptor_pool_destroy(&desc_pool)
 
 	magenta_texture := create_magenta_texture(&upload_arena, upload_cmd_buf)
-	defer gpu.texture_free_and_destroy(&magenta_texture)
+	defer gpu.texture_free_and_destroy(magenta_texture)
 	magenta_texture_id := gpu.descriptor_pool_alloc_texture(&desc_pool, gpu.texture_view_descriptor(magenta_texture, {}))
 
 	scene, texture_infos, gltf_data := shared.load_scene_gltf(Sponza_Scene, magenta_texture_id)
@@ -171,7 +171,7 @@ main :: proc() {
 		// Clean up loaded textures
 		sync.guard(&mutex)
 		for &tex in loaded_textures {
-			gpu.texture_free_and_destroy(&tex)
+			gpu.texture_free_and_destroy(tex)
 		}
 	}
 
@@ -252,10 +252,10 @@ main :: proc() {
 			&desc_pool,
 		)
 	defer {
-		gpu.texture_free_and_destroy(&gbuffer_albedo)
-		gpu.texture_free_and_destroy(&gbuffer_normal)
-		gpu.texture_free_and_destroy(&gbuffer_metallic_roughness)
-		gpu.texture_free_and_destroy(&depth_texture)
+		gpu.texture_free_and_destroy(gbuffer_albedo)
+		gpu.texture_free_and_destroy(gbuffer_normal)
+		gpu.texture_free_and_destroy(gbuffer_metallic_roughness)
+		gpu.texture_free_and_destroy(depth_texture)
 	}
 
 	gpu.cmd_barrier(upload_cmd_buf, .Transfer, .All, {})
@@ -298,10 +298,10 @@ main :: proc() {
 			gpu.queue_wait_idle(.Main)
             gpu.swapchain_resize({ u32(window_size_x), u32(window_size_y) })
 
-			gpu.texture_free_and_destroy(&gbuffer_albedo)
-			gpu.texture_free_and_destroy(&gbuffer_normal)
-			gpu.texture_free_and_destroy(&gbuffer_metallic_roughness)
-			gpu.texture_free_and_destroy(&depth_texture)
+			gpu.texture_free_and_destroy(gbuffer_albedo)
+			gpu.texture_free_and_destroy(gbuffer_normal)
+			gpu.texture_free_and_destroy(gbuffer_metallic_roughness)
+			gpu.texture_free_and_destroy(depth_texture)
 			gbuffer_albedo, gbuffer_normal, gbuffer_metallic_roughness, depth_texture =
 				create_gbuffer_textures(
 					u32(window_size_x),
@@ -531,10 +531,10 @@ create_gbuffer_textures :: proc(
 	window_size_y: u32,
 	desc_pool: ^gpu.Descriptor_Pool,
 ) -> (
-	gbuffer_albedo: gpu.Owned_Texture,
-	gbuffer_normal: gpu.Owned_Texture,
-	gbuffer_metallic_roughness: gpu.Owned_Texture,
-	depth_texture: gpu.Owned_Texture,
+	gbuffer_albedo: gpu.Texture,
+	gbuffer_normal: gpu.Texture,
+	gbuffer_metallic_roughness: gpu.Texture,
+	depth_texture: gpu.Texture,
 ) {
 	gbuffer_info := gpu.Texture_Info {
 		dimensions   = {u32(window_size_x), u32(window_size_y), 1},
@@ -591,7 +591,7 @@ create_gbuffer_textures :: proc(
 create_magenta_texture :: proc(
 	upload_arena: ^gpu.Arena,
 	cmd_buf: gpu.Command_Buffer,
-) -> gpu.Owned_Texture {
+) -> gpu.Texture {
 	magenta_pixels := [4]u8{255, 0, 255, 255}
 	staging := gpu.arena_alloc(upload_arena, u8, 4)
 	copy(staging.cpu, magenta_pixels[:])
@@ -752,7 +752,7 @@ load_scene_textures_from_gltf :: proc(
 upload_texture :: proc(
 	img: ^image.Image,
 	upload_arena: ^gpu.Arena,
-) -> gpu.Owned_Texture {
+) -> gpu.Texture {
 	staging := gpu.arena_alloc_raw(upload_arena, len(img.pixels), 1, 16)
 	runtime.mem_copy(staging.cpu, raw_data(img.pixels), len(img.pixels))
 
@@ -838,7 +838,7 @@ upload_bc3_texture :: proc(
     img: ^image.Image,
 	compressed: shared.Block_Compressed_Mips,
 	upload_arena: ^gpu.Arena,
-) -> gpu.Owned_Texture {
+) -> gpu.Texture {
 	sync.guard(&mutex)
 
 	upload_sem_value_old := upload_sem_val

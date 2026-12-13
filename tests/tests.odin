@@ -5,6 +5,7 @@ package main
 
 import "core:image"
 import "core:image/bmp"
+import "core:mem"
 import "core:log"
 import "core:os"
 import "core:fmt"
@@ -231,7 +232,7 @@ test_spec_constants :: proc(target: Render_Target)
 
 test_texture :: proc(target: Render_Target)
 {
-    load_texture :: proc(bytes: []byte, upload_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer) -> gpu.Owned_Texture
+    load_texture :: proc(bytes: []byte, upload_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer) -> gpu.Texture
     {
         options := image.Options {
             .alpha_add_if_missing,
@@ -300,7 +301,7 @@ test_texture :: proc(target: Render_Target)
     defer gpu.arena_destroy(&upload_arena)
 
     tex := load_texture(Mona_Lisa_Texture, &upload_arena, upload_cmd_buf)
-    defer gpu.texture_free_and_destroy(&tex)
+    defer gpu.texture_free_and_destroy(tex)
     gpu.cmd_mem_copy(upload_cmd_buf, verts_local, verts)
     gpu.cmd_mem_copy(upload_cmd_buf, indices_local, indices)
     gpu.cmd_barrier(upload_cmd_buf, .Transfer, .All, {})
@@ -380,7 +381,7 @@ test_texture_advanced :: proc(target: Render_Target)
         return verts_local, indices_local
     }
 
-    build_sky_cubemap :: proc(upload_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer) -> gpu.Owned_Texture
+    build_sky_cubemap :: proc(upload_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer) -> gpu.Texture
     {
         Sky_Textures: [gpu.Cubemap_Side][]u8 = {
             .PX = #load("assets/px.png"),
@@ -390,7 +391,7 @@ test_texture_advanced :: proc(target: Render_Target)
             .PZ = #load("assets/pz.png"),
             .NZ = #load("assets/nz.png"),
         }
-        texture: gpu.Owned_Texture
+        texture: gpu.Texture
 
         for side in gpu.Cubemap_Side
         {
@@ -445,7 +446,7 @@ test_texture_advanced :: proc(target: Render_Target)
         return data
     }
 
-    build_3d_texture :: proc(upload_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer) -> gpu.Owned_Texture
+    build_3d_texture :: proc(upload_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer) -> gpu.Texture
     {
         volume_res :: 128
         texture := gpu.texture_alloc_and_create({
@@ -486,10 +487,10 @@ test_texture_advanced :: proc(target: Render_Target)
     upload_cmd_buf := gpu.commands_begin(.Main)
 
     sky_cubemap := build_sky_cubemap(&upload_arena, upload_cmd_buf)
-    defer gpu.texture_free_and_destroy(&sky_cubemap)
+    defer gpu.texture_free_and_destroy(sky_cubemap)
 
     texture_3d := build_3d_texture(&upload_arena, upload_cmd_buf)
-    defer gpu.texture_free_and_destroy(&texture_3d)
+    defer gpu.texture_free_and_destroy(texture_3d)
 
     sky_verts, sky_indices := build_sky_mesh(&upload_arena, upload_cmd_buf)
     defer {
@@ -824,7 +825,7 @@ test_compute :: proc(target: Render_Target)
         usage = { .Storage, .Sampled },
     }
     output_texture := gpu.texture_alloc_and_create(output_info)
-    defer gpu.texture_free_and_destroy(&output_texture)
+    defer gpu.texture_free_and_destroy(output_texture)
 
     // Create texture descriptor for sampled access (fragment shader)
     texture_id := gpu.descriptor_pool_alloc_texture(&desc_pool, gpu.texture_view_descriptor(output_texture, {}))
@@ -954,7 +955,7 @@ test_comparison_sampler :: proc(target: Render_Target)
         usage = { .Depth_Stencil_Attachment, .Sampled },
     }
     shadow_depth_texture := gpu.texture_alloc_and_create(shadow_depth_info)
-    defer gpu.texture_free_and_destroy(&shadow_depth_texture)
+    defer gpu.texture_free_and_destroy(shadow_depth_texture)
 
     desc_pool := gpu.descriptor_pool_create()
     defer gpu.descriptor_pool_destroy(&desc_pool)
@@ -1156,7 +1157,7 @@ test_sw_pathtracing :: proc(target: Render_Target)
         usage = { .Storage, .Sampled },
     }
     output_texture := gpu.texture_alloc_and_create(output_info)
-    defer gpu.texture_free_and_destroy(&output_texture)
+    defer gpu.texture_free_and_destroy(output_texture)
 
     Compute_Data :: struct {
         output_texture_id: u32,
@@ -1276,7 +1277,7 @@ test_hw_pathtracing :: proc(target: Render_Target)
         indices: gpu.slice_t(u32),
         idx_count: u32,
         vert_count: u32,
-        bvh: gpu.Owned_BVH,
+        bvh: gpu.BVH,
     }
 
     Mesh_Shader :: struct
@@ -1317,14 +1318,14 @@ test_hw_pathtracing :: proc(target: Render_Target)
 
     mesh_destroy :: proc(mesh: ^Mesh_GPU)
     {
-        gpu.bvh_free_and_destroy(&mesh.bvh)
+        gpu.bvh_free_and_destroy(mesh.bvh)
         gpu.mem_free(mesh.pos)
         gpu.mem_free(mesh.normals)
         gpu.mem_free(mesh.indices)
         mesh^ = {}
     }
 
-    build_blas :: proc(bvh_scratch_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer, positions: gpu.slice_t([4]f32), indices: gpu.slice_t(u32), idx_count: u32, vert_count: u32) -> gpu.Owned_BVH
+    build_blas :: proc(bvh_scratch_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer, positions: gpu.slice_t([4]f32), indices: gpu.slice_t(u32), idx_count: u32, vert_count: u32) -> gpu.BVH
     {
         assert(idx_count % 3 == 0)
 
@@ -1344,7 +1345,7 @@ test_hw_pathtracing :: proc(target: Render_Target)
         return bvh
     }
 
-    build_tlas :: proc(bvh_scratch_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer, instances: gpu.gpuptr, instance_count: u32) -> gpu.Owned_BVH
+    build_tlas :: proc(bvh_scratch_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer, instances: gpu.gpuptr, instance_count: u32) -> gpu.BVH
     {
         info := gpu.TLAS_Info {
             hint = .Prefer_Fast_Trace,
@@ -1376,7 +1377,7 @@ test_hw_pathtracing :: proc(target: Render_Target)
 
     Scene_GPU :: struct
     {
-        bvh: gpu.Owned_BVH,
+        bvh: gpu.BVH,
         meshes: [dynamic]Mesh_GPU,
         instances_bvh: gpu.slice_t(gpu.BVH_Instance),
 
@@ -1441,7 +1442,7 @@ test_hw_pathtracing :: proc(target: Render_Target)
 
     scene_destroy :: proc(scene: ^Scene_GPU)
     {
-        gpu.bvh_free_and_destroy(&scene.bvh)
+        gpu.bvh_free_and_destroy(scene.bvh)
         gpu.mem_free(scene.instances)
         gpu.mem_free(scene.meshes_shader)
         gpu.mem_free(scene.instances_bvh)
@@ -1493,7 +1494,7 @@ test_hw_pathtracing :: proc(target: Render_Target)
         usage = { .Storage, .Sampled },
     }
     output_texture := gpu.texture_alloc_and_create(output_info)
-    defer gpu.texture_free_and_destroy(&output_texture)
+    defer gpu.texture_free_and_destroy(output_texture)
 
     Compute_Data :: struct {
         output_texture_id: u32,
@@ -1615,8 +1616,8 @@ test_hw_pathtracing :: proc(target: Render_Target)
 
 Render_Target :: struct
 {
-    color: gpu.Owned_Texture,
-    depth: gpu.Owned_Texture,
+    color: gpu.Texture,
+    depth: gpu.Texture,
 }
 
 create_render_target :: proc() -> Render_Target
@@ -1637,8 +1638,8 @@ create_render_target :: proc() -> Render_Target
 
 destroy_render_target :: proc(target: ^Render_Target)
 {
-    gpu.texture_free_and_destroy(&target.color)
-    gpu.texture_free_and_destroy(&target.depth)
+    gpu.texture_free_and_destroy(target.color)
+    gpu.texture_free_and_destroy(target.depth)
 }
 
 save_target_color :: proc(target: Render_Target, path: string)
@@ -1654,11 +1655,35 @@ save_target_color :: proc(target: Render_Target, path: string)
     gpu.wait_idle()
 
     // Save to disk
-    img, ok_i := image.pixels_to_image(readback.cpu, Target_Size, Target_Size)
+    img, ok_i := pixels_to_image(readback.cpu, Target_Size, Target_Size)
     ensure(ok_i)
     err := bmp.save(path, &img)
     if err != nil do log.error("Failed to save golden:", err)
     ensure(err == nil)
+
+
+    // NOTE: This is a local copy of core:image.pixels_to_image, because it does not compile on dev-2026-12-nightly:709b1cf.
+    pixels_to_image :: proc(pixels: [][$N]$E, width: int, height: int) -> (img: image.Image, ok: bool) where E == u8 || E == u16, N >= 1, N <= 4 {
+        if len(pixels) != width * height {
+            return {}, false
+        }
+
+        img.height   = height
+        img.width    = width
+        img.depth    = 8 when E == u8 else 16
+        img.channels = N
+
+        s := transmute(mem.Raw_Slice)pixels
+        d := mem.Raw_Dynamic_Array{
+            data = s.data,
+            len  = s.len * size_of(E) * N,
+            cap  = s.len * size_of(E) * N,
+            allocator = mem.nil_allocator(),
+        }
+        img.pixels = transmute([dynamic]u8)d
+
+        return img, true
+    }
 }
 
 compare_to_golden :: proc(target: Render_Target, path: string) -> bool

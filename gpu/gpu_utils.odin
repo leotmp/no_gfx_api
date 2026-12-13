@@ -276,56 +276,42 @@ arena_destroy :: proc(arena: ^Arena, loc := #caller_location)
     arena^ = {}
 }
 
-Owned_Texture :: struct
-{
-    using tex: Texture,
-    mem: gpuptr,
-}
-
-texture_alloc_and_create :: proc(desc: Texture_Info, queue: Queue = nil, signal_sem: Semaphore = {}, signal_value: u64 = 0, name := "", loc := #caller_location) -> Owned_Texture
+texture_alloc_and_create :: proc(desc: Texture_Info, queue: Queue = nil, signal_sem: Semaphore = {}, signal_value: u64 = 0, name := "", loc := #caller_location) -> Texture
 {
     size, align := texture_size_and_align(desc, loc = loc)
     ptr := mem_alloc_raw(size, 1, align, .GPU, loc = loc)
     texture := texture_create(desc, ptr, queue, signal_sem, signal_value, name = name, loc = loc)
-    return Owned_Texture { texture, ptr.gpu }
+    return texture
 }
 
-texture_free_and_destroy :: proc(texture: ^Owned_Texture, loc := #caller_location)
+texture_free_and_destroy :: proc(texture: Texture, loc := #caller_location)
 {
-    texture_destroy(texture, loc = loc)
-    mem_free_raw(texture.mem, loc = loc)
-    texture^ = {}
+    texture_destroy(texture.handle, loc = loc)
+    mem_free_raw(texture.storage, loc = loc)
 }
 
-Owned_BVH :: struct
-{
-    using handle: BVH,
-    mem: gpuptr,
-}
-
-blas_alloc_and_create :: proc(desc: BLAS_Info, loc := #caller_location) -> Owned_BVH
+blas_alloc_and_create :: proc(desc: BLAS_Info, loc := #caller_location) -> BVH
 {
     size, align := bvh_size_and_align(desc, loc = loc)
     ptr := mem_alloc_raw(size, 1, align, .GPU, loc = loc)
     bvh := bvh_create(desc, ptr, loc = loc)
-    return Owned_BVH { bvh, ptr }
+    return bvh
 }
 
-tlas_alloc_and_create :: proc(desc: TLAS_Info, loc := #caller_location) -> Owned_BVH
+tlas_alloc_and_create :: proc(desc: TLAS_Info, loc := #caller_location) -> BVH
 {
     size, align := bvh_size_and_align(desc, loc = loc)
     ptr := mem_alloc_raw(size, 1, align, .GPU, loc = loc)
     bvh := bvh_create(desc, ptr, loc = loc)
-    return Owned_BVH { bvh, ptr }
+    return bvh
 }
 
 bvh_alloc_and_create :: proc { blas_alloc_and_create, tlas_alloc_and_create }
 
-bvh_free_and_destroy :: proc(bvh: ^Owned_BVH, loc := #caller_location)
+bvh_free_and_destroy :: proc(bvh: BVH, loc := #caller_location)
 {
-    bvh_destroy(bvh, loc = loc)
-    mem_free_raw(bvh.mem, loc = loc)
-    bvh^ = {}
+    bvh_destroy(bvh.handle, loc = loc)
+    mem_free_raw(bvh.storage, loc = loc)
 }
 
 blas_alloc_build_scratch_buffer :: proc(arena: ^Arena, desc: BLAS_Info, loc := #caller_location) -> ptr

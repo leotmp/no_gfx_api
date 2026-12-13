@@ -75,7 +75,7 @@ Context :: struct
     allocs: Resource_Pool(Alloc_Handle, Alloc_Info),
     queues: [Queue]Queue_Info,  // Reserve slot 0 for invalid queue.
     textures: Resource_Pool(Texture_Handle, Texture_Impl_Info),
-    bvhs: Resource_Pool(BVH, BVH_Impl_Info),
+    bvhs: Resource_Pool(BVH_Handle, BVH_Impl_Info),
     shaders: Resource_Pool(Shader, Shader_Impl_Info),
     command_buffers: Resource_Pool(Command_Buffer, Command_Buffer_Info),
     semaphores: Resource_Pool(Semaphore, vk.Semaphore),
@@ -1246,6 +1246,7 @@ _swapchain_acquire_next :: proc(loc := #caller_location) -> Texture
         sample_count = 1,
         layer_count = 1,
         handle = ctx.swapchain.texture_handles[ctx.swapchain_image_idx],
+        storage = {},
     }
 }
 
@@ -1617,22 +1618,23 @@ _texture_create :: proc(desc: Texture_Info, storage: gpuptr, queue: Queue = .Mai
         mip_count = desc_clean.mip_count,
         sample_count = desc_clean.sample_count,
         layer_count = desc_clean.layer_count,
-        handle = pool_add(&ctx.textures, tex_info, { name = name, created_at = loc } )
+        handle = pool_add(&ctx.textures, tex_info, { name = name, created_at = loc } ),
+        storage = storage
     }
 }
 
-_texture_destroy :: proc(texture: Texture, loc := #caller_location)
+_texture_destroy :: proc(texture: Texture_Handle, loc := #caller_location)
 {
     context.logger = ctx.logger
 
     if ctx.validation
     {
         ok := true
-        ok &= pool_check(&ctx.textures, texture.handle, "texture", loc)
+        ok &= pool_check(&ctx.textures, texture, "texture", loc)
         if !ok do return
     }
 
-    tex_info := pool_get(&ctx.textures, texture.handle)
+    tex_info := pool_get(&ctx.textures, texture)
     vk_image := tex_info.handle
 
     for view in tex_info.views {
@@ -1644,7 +1646,7 @@ _texture_destroy :: proc(texture: Texture, loc := #caller_location)
     if tex_info.owns_image {
         vk.DestroyImage(ctx.device, vk_image, nil)
     }
-    pool_remove(&ctx.textures, texture.handle)
+    pool_remove(&ctx.textures, texture)
 }
 
 @(private="file")
@@ -2003,7 +2005,7 @@ _desc_heap_set_bvhs :: proc(heap: Descriptor_Heap, start_idx: u32, bvhs: []BVH, 
     scratch, _ := acquire_scratch()
     vk_bvhs := make([]vk.AccelerationStructureKHR, len(bvhs), allocator = scratch)
     for i in 0..<len(bvhs) {
-        vk_bvhs[i] = pool_get(&ctx.bvhs, bvhs[i]).handle
+        vk_bvhs[i] = pool_get(&ctx.bvhs, bvhs[i].handle).handle
     }
 
     write_bvh := vk.WriteDescriptorSetAccelerationStructureKHR {
@@ -2312,7 +2314,11 @@ _blas_create :: proc(desc: BLAS_Info, storage: gpuptr, name := "", loc := #calle
         caps = desc.caps,
         shapes = cloned_shapes,
     }
-    return pool_add(&ctx.bvhs, bvh_info, { created_at = loc, name = name })
+    bvh := pool_add(&ctx.bvhs, bvh_info, { created_at = loc, name = name })
+    return BVH {
+        handle = bvh,
+        storage = storage,
+    }
 }
 
 _blas_build_scratch_buffer_size_and_align :: proc(desc: BLAS_Info, loc := #caller_location) -> (size: u64, align: u64)
@@ -2370,7 +2376,11 @@ _tlas_create :: proc(desc: TLAS_Info, storage: gpuptr, name := "", loc := #calle
         caps = desc.caps,
         instance_count = desc.instance_count
     }
-    return pool_add(&ctx.bvhs, bvh_info, { created_at = loc, name = name })
+    bvh := pool_add(&ctx.bvhs, bvh_info, { created_at = loc, name = name })
+    return BVH {
+        handle = bvh,
+        storage = storage,
+    }
 }
 
 _tlas_build_scratch_buffer_size_and_align :: proc(desc: TLAS_Info, loc := #caller_location) -> (size: u64, align: u64)
@@ -2396,11 +2406,11 @@ _bvh_root_ptr :: proc(bvh: BVH, loc := #caller_location) -> rawptr
     if ctx.validation
     {
         ok := true
-        ok &= pool_check(&ctx.bvhs, bvh, "bvh", loc)
+        ok &= pool_check(&ctx.bvhs, bvh.handle, "bvh", loc)
         if !ok do return nil
     }
 
-    bvh_info := pool_get(&ctx.bvhs, bvh)
+    bvh_info := pool_get(&ctx.bvhs, bvh.handle)
 
     return transmute(rawptr) vk.GetAccelerationStructureDeviceAddressKHR(ctx.device, & {
         sType = .ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR,
@@ -2408,7 +2418,7 @@ _bvh_root_ptr :: proc(bvh: BVH, loc := #caller_location) -> rawptr
     })
 }
 
-_bvh_destroy :: proc(bvh: BVH, loc := #caller_location)
+_bvh_destroy :: proc(bvh: BVH_Handle, loc := #caller_location)
 {
     context.logger = ctx.logger
 
@@ -3421,7 +3431,7 @@ cmd_build_or_update_blas :: proc(cmd_buf: Command_Buffer, bvh: BVH, scratch_stor
 
     cmd_buf_info := pool_get(&ctx.command_buffers, cmd_buf)
     vk_cmd_buf := cmd_buf_info.handle
-    bvh_info := pool_get(&ctx.bvhs, bvh)
+    bvh_info := pool_get(&ctx.bvhs, bvh.handle)
 
     if len(shapes) != len(bvh_info.shapes)
     {
@@ -3521,7 +3531,7 @@ cmd_build_or_update_tlas :: proc(cmd_buf: Command_Buffer, bvh: BVH, scratch_stor
     }
 
     cmd_buf_info := pool_get(&ctx.command_buffers, cmd_buf)
-    bvh_info := pool_get(&ctx.bvhs, bvh)
+    bvh_info := pool_get(&ctx.bvhs, bvh.handle)
     vk_cmd_buf := cmd_buf_info.handle
 
     scratch, _ := acquire_scratch()
@@ -4138,6 +4148,7 @@ _vk_wrap_image :: proc(image: vk.Image, desc: Texture_Info, name := "", loc := #
         sample_count = desc_clean.sample_count,
         layer_count = desc_clean.layer_count,
         handle = pool_add(&ctx.textures, tex_info, { name = name, created_at = loc }),
+        storage = {},  // Storage may come from traditional buffer objects, so leave empty here.
     }
 }
 
@@ -4377,7 +4388,7 @@ check_cmd_buf_must_be_recording :: proc(cmd_buf: Command_Buffer, name: string, l
 @(private="file")
 check_bvh_must_be_tlas :: proc(bvh: BVH, name: string, loc: runtime.Source_Code_Location) -> bool
 {
-    bvh_info := pool_get(&ctx.bvhs, bvh)
+    bvh_info := pool_get(&ctx.bvhs, bvh.handle)
     if bvh_info.is_blas {
         log.errorf("'%v' must be a TLAS.", name, location = loc)
         return false
@@ -4389,7 +4400,7 @@ check_bvh_must_be_tlas :: proc(bvh: BVH, name: string, loc: runtime.Source_Code_
 @(private="file")
 check_bvh_must_be_blas :: proc(bvh: BVH, name: string, loc: runtime.Source_Code_Location) -> bool
 {
-    bvh_info := pool_get(&ctx.bvhs, bvh)
+    bvh_info := pool_get(&ctx.bvhs, bvh.handle)
     if !bvh_info.is_blas {
         log.errorf("'%v' must be a BLAS.", name, location = loc)
         return false
@@ -4401,7 +4412,7 @@ check_bvh_must_be_blas :: proc(bvh: BVH, name: string, loc: runtime.Source_Code_
 @(private="file")
 check_bvh_allows_update :: proc(bvh: BVH, name: string, loc: runtime.Source_Code_Location) -> bool
 {
-    bvh_info := pool_get(&ctx.bvhs, bvh)
+    bvh_info := pool_get(&ctx.bvhs, bvh.handle)
     caps := bvh_info.caps if bvh_info.is_blas else bvh_info.caps
     if .Update not_in caps {
         log.errorf("'%v' was not created with {{.Update}}; cannot update in-place.", name, location = loc)

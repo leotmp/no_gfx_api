@@ -57,7 +57,7 @@ main :: proc()
         usage = { .Depth_Stencil_Attachment },
     }
     depth_texture := gpu.texture_alloc_and_create(depth_info)
-    defer gpu.texture_free_and_destroy(&depth_texture)
+    defer gpu.texture_free_and_destroy(depth_texture)
 
     sky_vert_shader := gpu.shader_create(#load("shaders/sky.vert.spv", []u32), .Vertex)
     sky_frag_shader := gpu.shader_create(#load("shaders/sky.frag.spv", []u32), .Fragment)
@@ -82,10 +82,10 @@ main :: proc()
     upload_cmd_buf := gpu.commands_begin(.Main)
 
     sky_cubemap := build_sky_cubemap(&upload_arena, upload_cmd_buf)
-    defer gpu.texture_free_and_destroy(&sky_cubemap)
+    defer gpu.texture_free_and_destroy(sky_cubemap)
 
     cloud_3d_texture := build_cloud_3d_texture(&upload_arena, upload_cmd_buf)
-    defer gpu.texture_free_and_destroy(&cloud_3d_texture)
+    defer gpu.texture_free_and_destroy(cloud_3d_texture)
 
     sky_verts, sky_indices := build_sky_mesh(&upload_arena, upload_cmd_buf)
     defer {
@@ -137,7 +137,7 @@ main :: proc()
             gpu.swapchain_resize({ u32(window_size_x), u32(window_size_y) })
             depth_info.dimensions.x = u32(window_size_x)
             depth_info.dimensions.y = u32(window_size_y)
-            gpu.texture_free_and_destroy(&depth_texture)
+            gpu.texture_free_and_destroy(depth_texture)
             depth_texture = gpu.texture_alloc_and_create(depth_info)
         }
 
@@ -301,9 +301,9 @@ Sky_Textures: [gpu.Cubemap_Side][]u8 = {
     .PZ = #load("textures/pz.png"),
     .NZ = #load("textures/nz.png"),
 }
-build_sky_cubemap :: proc(upload_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer) -> gpu.Owned_Texture
+build_sky_cubemap :: proc(upload_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer) -> gpu.Texture
 {
-    texture: gpu.Owned_Texture
+    texture: gpu.Texture
 
     for side in gpu.Cubemap_Side
     {
@@ -439,7 +439,7 @@ fbm :: proc(x, y, z: f32) -> f32
     return v
 }
 
-build_cloud_3d_texture :: proc(upload_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer) -> gpu.Owned_Texture
+build_cloud_3d_texture :: proc(upload_arena: ^gpu.Arena, cmd_buf: gpu.Command_Buffer) -> gpu.Texture
 {
     volume_res :: 128
     texture := gpu.texture_alloc_and_create({
