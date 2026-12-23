@@ -12,6 +12,10 @@ typecheck_files :: proc(parse_tasks: ^[dynamic; MAX_FILES]Parse_Task, allocator:
 {
     add_intrinsics()
 
+    if !check_import_cycles(parse_tasks) {
+        return false
+    }
+
     res := true
     for &task in parse_tasks {
         res &= typecheck_ast_decls(&task.ast, task.file, task.module_name, task.is_main, allocator)
@@ -547,6 +551,77 @@ typecheck_expr :: proc(using c: ^Checker, expression: ^Ast_Expr)
             expr.type = expr.target.type.ret
         }
     }
+}
+
+check_import_cycles :: proc(parse_tasks: ^[dynamic; MAX_FILES]Parse_Task) -> bool
+{
+    state: [MAX_FILES]u8
+    stack: [MAX_FILES]int
+    stack_len := 0
+    ok := true
+
+    for i in 0..<len(parse_tasks)
+    {
+        if state[i] == 0 {
+            visit_import_cycle(parse_tasks, &state, &stack, &stack_len, i, &ok)
+        }
+    }
+    return ok
+}
+
+visit_import_cycle :: proc(parse_tasks: ^[dynamic; MAX_FILES]Parse_Task, state: ^[MAX_FILES]u8, stack: ^[MAX_FILES]int, stack_len: ^int, i: int, ok: ^bool)
+{
+    state[i] = 1
+    stack[stack_len^] = i
+    stack_len^ += 1
+
+    for imp in parse_tasks[i].ast.imports
+    {
+        if imp.info == nil do continue
+
+        j := -1
+        for k in 0..<len(parse_tasks)
+        {
+            if &parse_tasks[k] == imp.info {
+                j = k
+                break
+            }
+        }
+
+        if j < 0 do continue
+
+        if state[j] == 1
+        {
+            scratch, _ := acquire_scratch()
+            sb := str.builder_make_none(allocator = scratch)
+            start := 0
+            for s in 0..<stack_len^
+            {
+                if stack[s] == j {
+                    start = s
+                    break
+                }
+            }
+
+            for s in start..<stack_len^
+            {
+                if s > start do str.write_string(&sb, " -> ")
+                str.write_string(&sb, parse_tasks[stack[s]].file.filename)
+            }
+
+            str.write_string(&sb, " -> ")
+            str.write_string(&sb, parse_tasks[j].file.filename)
+            error_msg(parse_tasks[i].file, imp.token, "Import cycle: %v", str.to_string(sb))
+            ok^ = false
+        }
+        else if state[j] == 0
+        {
+            visit_import_cycle(parse_tasks, state, stack, stack_len, j, ok)
+        }
+    }
+
+    stack_len^ -= 1
+    state[i] = 2
 }
 
 find_module :: proc(using c: ^Checker, s: string) -> ^Ast_Import

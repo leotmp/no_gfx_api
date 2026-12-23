@@ -6,6 +6,7 @@ import vmem "core:mem/virtual"
 import "core:strings"
 import "base:runtime"
 import str "core:strings"
+import topo "core:container/topological_sort"
 
 Shader_Stage :: enum
 {
@@ -38,27 +39,86 @@ codegen_files :: proc(parse_tasks: ^[dynamic; MAX_FILES]Parse_Task) -> string
     // NOTE: glslangvalidator generates invalid spirv when trying to zero initialize a pointer inside a struct. So this variable is used instead.
     writefln("uint64_t _res_zero_u64_ = 0;")
 
-    for task in parse_tasks {
-        codegen_ast_decls(task.ast, task.file.filename)
+    scratch, _ := acquire_scratch()
+    module_order := codegen_module_order(parse_tasks, scratch)
+
+    generated_struct_decls: map[^Ast_Type]struct{}
+    generated_type_forwards: map[string]struct{}
+    generated_type_defs: map[string]struct{}
+    for i in module_order {
+        codegen_ast_type_decls(parse_tasks[i].ast, &generated_struct_decls, &generated_type_forwards)
     }
-    for task in parse_tasks {
-        codegen_ast_defs(task.ast, task.file.filename, task.is_main)
+    for i in module_order {
+        codegen_ast_decls(parse_tasks[i].ast, parse_tasks[i].file.filename)
+    }
+    for i in module_order {
+        codegen_ast_defs(parse_tasks[i].ast, parse_tasks[i].file.filename, parse_tasks[i].is_main, &generated_type_defs)
     }
 
     return strings.to_string(writer.builder)
 }
 
-codegen_ast_decls :: proc(ast: Ast, input_path: string)
+codegen_module_order :: proc(parse_tasks: ^[dynamic; MAX_FILES]Parse_Task, allocator: runtime.Allocator) -> []int
+{
+    context.allocator = allocator
+
+    sorter: topo.Sorter(int)
+    topo.init(&sorter)
+    defer topo.destroy(&sorter)
+
+    for i in 0..<len(parse_tasks) {
+        topo.add_key(&sorter, i)
+    }
+
+    for i in 0..<len(parse_tasks)
+    {
+        for imp in parse_tasks[i].ast.imports
+        {
+            for j in 0..<len(parse_tasks)
+            {
+                if &parse_tasks[j] == imp.info {
+                    topo.add_dependency(&sorter, i, j)
+                    break
+                }
+            }
+        }
+    }
+
+    sorted, cycled := topo.sort(&sorter)
+    order := make([dynamic]int, 0, len(parse_tasks), allocator)
+    for sorted_idx in sorted {
+        append(&order, sorted_idx)
+    }
+
+    if len(cycled) > 0
+    {
+        in_cycle := [MAX_FILES]bool{}
+        for i in cycled {
+            in_cycle[i] = true
+        }
+        for i in 0..<len(parse_tasks) {
+            if in_cycle[i] do append(&order, i)
+        }
+    }
+    return order[:]
+}
+
+codegen_ast_type_decls :: proc(ast: Ast, generated_struct_decls: ^map[^Ast_Type]struct{}, generated_type_forwards: ^map[string]struct{})
 {
     writer.ast = ast
 
     for &type in ast.used_types
     {
-        if type.kind == .Pointer || type.kind == .Slice {
+        if type.kind == .Pointer || type.kind == .Slice
+        {
+            name := type_to_glsl(&type)
+            if name in generated_type_forwards^ do continue
+            generated_type_forwards[name] = {}
+
             if type.is_mut {
-                writefln("layout(buffer_reference) buffer %v;", type_to_glsl(&type))
+                writefln("layout(buffer_reference) buffer %v;", name)
             } else {
-                writefln("layout(buffer_reference) readonly buffer %v;", type_to_glsl(&type))
+                writefln("layout(buffer_reference) readonly buffer %v;", name)
             }
         }
     }
@@ -66,17 +126,21 @@ codegen_ast_decls :: proc(ast: Ast, input_path: string)
     writeln("")
 
     // Generate all struct decls first (functions might use some of these structs) (can't forward-declare structs in GLSL)
-    generated_struct_decls: map[^Ast_Type]struct{}
     for decl in ast.scope.decls
     {
         #partial switch decl.type.kind
         {
             case .Struct:
             {
-                generate_struct_decl(&generated_struct_decls, decl.type, decl.glsl_name)
+                generate_struct_decl(generated_struct_decls, decl.type, decl.glsl_name)
             }
         }
     }
+}
+
+codegen_ast_decls :: proc(ast: Ast, input_path: string)
+{
+    writer.ast = ast
 
     // Generate all proc decls
     for decl in ast.scope.decls
@@ -160,22 +224,28 @@ codegen_ast_decls :: proc(ast: Ast, input_path: string)
     }
 }
 
-codegen_ast_defs :: proc(ast: Ast, input_path: string, is_module_main: bool)
+codegen_ast_defs :: proc(ast: Ast, input_path: string, is_module_main: bool, generated_type_defs: ^map[string]struct{})
 {
     writer.ast = ast
 
     for &type in ast.used_types
     {
+        if type.kind != .Pointer && type.kind != .Slice && type.kind != .Array do continue
+
+        name := type_to_glsl(&type)
+        if name in generated_type_defs^ do continue
+        generated_type_defs[name] = {}
+
         if type.kind == .Pointer {
             _, base_align := compute_type_size_and_align(type.base)
-            writefln("layout(buffer_reference, scalar, buffer_reference_align = %v)%v buffer %v {{ %v _res_; }};", base_align, " readonly" if !type.is_mut else "", type_to_glsl(&type), type_to_glsl(type.base))
+            writefln("layout(buffer_reference, scalar, buffer_reference_align = %v)%v buffer %v {{ %v _res_; }};", base_align, " readonly" if !type.is_mut else "", name, type_to_glsl(type.base))
         }
         if type.kind == .Slice {
             _, base_align := compute_type_size_and_align(type.base)
-            writefln("layout(buffer_reference, scalar, buffer_reference_align = %v)%v buffer %v {{ %v _res_[]; }};", base_align, " readonly" if !type.is_mut else "", type_to_glsl(&type), type_to_glsl(type.base))
+            writefln("layout(buffer_reference, scalar, buffer_reference_align = %v)%v buffer %v {{ %v _res_[]; }};", base_align, " readonly" if !type.is_mut else "", name, type_to_glsl(type.base))
         }
         if type.kind == .Array {
-            writefln("struct %v {{ %v data[%v]; }};", type_to_glsl(&type), type_to_glsl(type.base), type.dimensions.x)
+            writefln("struct %v {{ %v data[%v]; }};", name, type_to_glsl(type.base), type.dimensions.x)
         }
     }
 
@@ -183,7 +253,11 @@ codegen_ast_defs :: proc(ast: Ast, input_path: string, is_module_main: bool)
     {
         assert(ast.used_indirect_data_type.kind == .Pointer)
         base := ast.used_indirect_data_type.base
-        writefln("layout(buffer_reference, scalar) readonly buffer _res_indirect_array_%v {{ %v _res_[]; }};", type_to_glsl(base), type_to_glsl(base))
+        name := strings.concatenate({"_res_indirect_array_", type_to_glsl(base)})
+        if !(name in generated_type_defs^) {
+            generated_type_defs[name] = {}
+            writefln("layout(buffer_reference, scalar) readonly buffer %v {{ %v _res_[]; }};", name, type_to_glsl(base))
+        }
     }
     writeln("")
 

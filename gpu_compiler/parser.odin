@@ -41,6 +41,7 @@ Ast_Import :: struct
 {
     module_name: string,
     info: ^Parse_Task,
+    token: Token,
     using_active: bool,
 }
 
@@ -456,9 +457,7 @@ _parse_file :: proc(using p: ^Parser) -> Ast
                 import_path := tokens[at]
                 required_token(p, .StrLit)
 
-                // Build import path
-                import_fullpath := str.concatenate({ fp.dir(file.filename), "/", import_path.text }, allocator = context.allocator)
-                cleaned, err := os.clean_path(import_fullpath, allocator = context.allocator)
+                cleaned, err := fp.join({ fp.dir(file.filename), import_path.text }, allocator = context.allocator)
                 ensure(err == nil)
 
                 if !os.exists(cleaned)
@@ -489,6 +488,7 @@ _parse_file :: proc(using p: ^Parser) -> Ast
                     to_append := Ast_Import {
                         module_name = import_name,
                         info = found_module,
+                        token = import_path,
                     }
                     append(&ast.imports, to_append)
                 }
