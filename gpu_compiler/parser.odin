@@ -740,6 +740,7 @@ parse_statement :: proc(using p: ^Parser) -> ^Ast_Statement
             old_scope := scope
             if_stmt.else_scope = new(Ast_Scope)
             if_stmt.else_scope.enclosing_scope = old_scope
+            scope = if_stmt.else_scope
             defer scope = old_scope
 
             if tokens[at].type == .If
@@ -856,15 +857,14 @@ parse_statement :: proc(using p: ^Parser) -> ^Ast_Statement
         }
         decl.type = type
 
+        def_var := make_statement(p, Ast_Define_Var)
+        def_var.decl = decl
         if optional_token(p, .Assign)
         {
-            def_var := make_statement(p, Ast_Define_Var)
-            def_var.decl = decl
             def_var.expr = parse_expr(p)
-            node = def_var
-
             decl.has_init = true
         }
+        node = def_var
 
         required_token(p, .Semi)
     }

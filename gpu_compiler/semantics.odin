@@ -193,10 +193,12 @@ typecheck_statement :: proc(using c: ^Checker, statement: ^Ast_Statement)
         }
         case ^Ast_Define_Var:
         {
-            typecheck_expr(c, stmt.expr)
             if stmt.decl.glsl_name == "" {
                 stmt.decl.glsl_name = ident_to_glsl(stmt.decl.name)
             }
+            if stmt.expr == nil do break
+
+            typecheck_expr(c, stmt.expr)
 
             if stmt.expr.type.kind == .None
             {
@@ -242,7 +244,7 @@ typecheck_statement :: proc(using c: ^Checker, statement: ^Ast_Statement)
             if stmt.else_is_present
             {
                 old_scope := scope
-                scope = stmt.scope
+                scope = stmt.else_scope
                 defer scope = old_scope
                 resolve_scope_decls(c)
 

@@ -35,6 +35,8 @@ codegen_files :: proc(parse_tasks: ^[dynamic; MAX_FILES]Parse_Task) -> string
 
     writeln("")
     writefln("layout(buffer_reference, scalar) readonly buffer _res_ptr_void {{ uint _res_void_; }};")
+    // NOTE: glslangvalidator generates invalid spirv when trying to zero initialize a pointer inside a struct. So this variable is used instead.
+    writefln("uint64_t _res_zero_u64_ = 0;")
 
     for task in parse_tasks {
         codegen_ast_decls(task.ast, task.file.filename)
@@ -151,8 +153,7 @@ codegen_ast_decls :: proc(ast: Ast, input_path: string)
 
                 if !has_def
                 {
-                    // No need to explicitly initialize to zero because it's a global.
-                    writefln("%v %v;", type_to_glsl(decl.type), decl.glsl_name)
+                    declare_var(decl, true)
                 }
             }
         }
@@ -285,7 +286,6 @@ codegen_ast_defs :: proc(ast: Ast, input_path: string, is_module_main: bool)
         {
             writer.proc_def = proc_def
 
-            // Declare all variables
             define_proc_variables(proc_def)
 
             for statement in proc_def.statements
@@ -352,8 +352,10 @@ codegen_statement :: proc(statement: ^Ast_Statement, insert_semi := true)
         }
         case ^Ast_Define_Var:
         {
+            writef("%v %v", type_to_glsl(stmt.decl.type), stmt.decl.glsl_name)
+
             // NOTE: In .nosl we do rq := rayquery_init(...) but in GLSL we can't set the rayquery object.
-            if stmt.decl.type.primitive_kind == .Ray_Query
+            if stmt.expr != nil && stmt.decl.type.primitive_kind == .Ray_Query
             {
                 call, is_call := stmt.expr.derived_expr.(^Ast_Call)
                 if is_call
@@ -364,6 +366,8 @@ codegen_statement :: proc(statement: ^Ast_Statement, insert_semi := true)
                         text := call_ident.token.text
                         if text == "rayquery_init"
                         {
+                            write(";\n")
+                            write_begin()
                             writef("rayquery_init(%v, ", stmt.decl.glsl_name)
                             codegen_expr(call.args[0])
                             write(", ")
@@ -376,9 +380,16 @@ codegen_statement :: proc(statement: ^Ast_Statement, insert_semi := true)
                 }
             }
 
-            write(stmt.decl.glsl_name)
-            write(" = ")
-            codegen_expr(stmt.expr)
+            if stmt.expr != nil
+            {
+                write(" = ")
+                codegen_expr(stmt.expr)
+            }
+            else if stmt.decl.type.primitive_kind != .Ray_Query
+            {
+                write(" = ")
+                codegen_zero_initialization(stmt.decl.type)
+            }
             if insert_semi do write(";")
         }
         case ^Ast_If:
@@ -389,7 +400,6 @@ codegen_statement :: proc(statement: ^Ast_Statement, insert_semi := true)
             writeln("{")
             if writer_scope()
             {
-                codegen_scope_decls(stmt.scope)
                 codegen_statement_list(stmt.statements)
             }
             writeln("}")
@@ -399,8 +409,6 @@ codegen_statement :: proc(statement: ^Ast_Statement, insert_semi := true)
                 writeln("{")
                 if writer_scope()
                 {
-                    codegen_scope_decls(stmt.else_scope)
-
                     if stmt.else_is_single
                     {
                         codegen_statement(stmt.else_single)
@@ -408,9 +416,6 @@ codegen_statement :: proc(statement: ^Ast_Statement, insert_semi := true)
                     else
                     {
                         codegen_statement_list(stmt.else_multi_statements)
-                        for else_stmt in stmt.else_multi_statements {
-                            codegen_statement(else_stmt)
-                        }
                     }
                 }
                 writeln("}")
@@ -422,7 +427,9 @@ codegen_statement :: proc(statement: ^Ast_Statement, insert_semi := true)
             writeln("{")
             if writer_scope()
             {
-                codegen_scope_decls(stmt.scope)
+                if stmt.define != nil {
+                    declare_var(stmt.define.decl, !stmt.define.decl.has_init)
+                }
 
                 write_begin()
                 writef("for(")
@@ -454,7 +461,6 @@ codegen_statement :: proc(statement: ^Ast_Statement, insert_semi := true)
         {
             write("{\n")
             if writer_scope() {
-                codegen_scope_decls(stmt.scope)
                 codegen_statement_list(stmt.statements)
             }
             writeln("}")
@@ -1056,13 +1062,6 @@ attr_spec_to_glsl :: proc(spec: Ast_Attribute_Specifier) -> string
     return ""
 }
 
-codegen_scope_decls :: proc(scope: ^Ast_Scope)
-{
-    for decl in scope.decls {
-        writefln("%v %v;", type_to_glsl(decl.type), ident_to_glsl(decl.name))
-    }
-}
-
 codegen_zero_initialization :: proc(type: ^Ast_Type)
 {
     switch type.kind
@@ -1074,16 +1073,31 @@ codegen_zero_initialization :: proc(type: ^Ast_Type)
         {
             writef("%v(", type_to_glsl(type))
             struct_type := type.base
-            for member, i in struct_type.members
+            offset: u32
+            struct_align: u32
+            first := true
+
+            for member in struct_type.members
             {
+                field_size, field_align := compute_type_size_and_align(member.type)
+                struct_align = max(struct_align, field_align)
+
+                old_offset := offset
+                offset = align_up(offset, field_align)
+                codegen_zero_padding(offset, old_offset, &first)
+
+                if !first do write(", ")
+                first = false
                 codegen_zero_initialization(member.type)
-                if i < len(struct_type.members) - 1 {
-                    write(", ")
-                }
+                offset += field_size
             }
+
+            old_offset := offset
+            offset = align_up(offset, struct_align)
+            codegen_zero_padding(offset, old_offset, &first)
             write(")")
         }
-        case .Pointer: writef("%v(uint64_t(0))", type_to_glsl(type))
+        case .Pointer: writef("%v(_res_zero_u64_)", type_to_glsl(type))  // This is for glslang bug, see _res_zero_u64_
         case .Array:
         {
             // The underlying type is a struct, so we need 2 sets
@@ -1098,7 +1112,7 @@ codegen_zero_initialization :: proc(type: ^Ast_Type)
             }
             write("} }")
         }
-        case .Slice: writef("%v(uint64_t(0))", type_to_glsl(type))
+        case .Slice: writef("%v(_res_zero_u64_)", type_to_glsl(type))  // This is for glslang bug, see _res_zero_u64_
         case .Proc: panic("Unreachable")
         case .Primitive:
         {
@@ -1124,6 +1138,18 @@ codegen_zero_initialization :: proc(type: ^Ast_Type)
         case .Struct: panic("Unreachable")
     }
 
+}
+
+codegen_zero_padding :: proc(offset: u32, old_offset: u32, first: ^bool)
+{
+    if offset == old_offset do return
+    diff := offset - old_offset
+    for _ in 0..<diff/4
+    {
+        if !first^ do write(", ")
+        first^ = false
+        write("0")
+    }
 }
 
 write_entrypoint_inputs_outputs :: proc(decl: ^Ast_Decl)
@@ -1228,10 +1254,6 @@ define_proc_variables :: proc(proc_def: ^Ast_Proc_Def)
             {
                 define_attr_var(var_decl, true)
             }
-        }
-        else if !is_param  // Skip function parameters without attributes - they're already declared in the signature
-        {
-            declare_var(var_decl, !var_decl.has_init)
         }
     }
 }

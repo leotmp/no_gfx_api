@@ -247,7 +247,7 @@ compile_glsl_to_spirv :: proc(shader_type: Shader_Stage, glsl_source: string, in
         client = .VULKAN,
         client_version = .VULKAN_1_3,
         target_language = .SPV,
-        target_language_version = .SPV_1_5,
+        target_language_version = .SPV_1_6,  // Needed for LocalSizeId / local_size_*_id
         code = glsl_source_processed,
         default_version = 460,
         default_profile = .NO_PROFILE,
