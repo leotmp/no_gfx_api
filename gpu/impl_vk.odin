@@ -435,9 +435,13 @@ _init :: proc(validation := true, loc := #caller_location) -> bool
     accel_props := vk.PhysicalDeviceAccelerationStructurePropertiesKHR {
         sType = .PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR
     }
+    driver_props := vk.PhysicalDeviceDriverProperties {
+        sType = .PHYSICAL_DEVICE_DRIVER_PROPERTIES,
+        pNext = &accel_props,
+    }
     props2 := vk.PhysicalDeviceProperties2 {
         sType = .PHYSICAL_DEVICE_PROPERTIES_2,
-        pNext = &accel_props,
+        pNext = &driver_props,
     }
     vk.GetPhysicalDeviceProperties2(ctx.phys_device, &props2)
     ctx.physical_properties = {
@@ -527,7 +531,38 @@ _init :: proc(validation := true, loc := #caller_location) -> bool
             }
         }
 
+        // NOTE: Workaround for AMD driver bug with VK_LAYER_KHRONOS_shader_object
+        // https://github.com/KhronosGroup/Vulkan-ExtensionLayer/issues/527:
+        // Passing PhysicalDeviceExtendedDynamicState3FeaturesEXT explicitly prevents the layer
+        // from auto-enabling extendedDynamicState3AlphaToCoverageEnable while keeping all other EDS3 states active.
+        eds3_features := vk.PhysicalDeviceExtendedDynamicState3FeaturesEXT {
+            sType = .PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT,
+        }
+        disable_eds3_alpha_to_coverage := false
+        if driver_props.driverID == .AMD_PROPRIETARY && supports_device_extension(vk.EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME)
+        {
+            query_features := vk.PhysicalDeviceFeatures2 {
+                sType = .PHYSICAL_DEVICE_FEATURES_2,
+                pNext = &eds3_features,
+            }
+            vk.GetPhysicalDeviceFeatures2(ctx.phys_device, &query_features)
+            if eds3_features.extendedDynamicState3AlphaToCoverageEnable
+            {
+                eds3_features.extendedDynamicState3AlphaToCoverageEnable = false
+                disable_eds3_alpha_to_coverage = true
+                
+                // Deduplicate
+                if !slice.contains(required_extensions[:], vk.EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME) {
+                    append(&required_extensions, vk.EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME)
+                }
+            }
+        }
+
         next: rawptr
+        if disable_eds3_alpha_to_coverage {
+            eds3_features.pNext = next
+            next = &eds3_features
+        }
         next = &vk.PhysicalDeviceVulkan12Features {
             sType = .PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
             pNext = next,
